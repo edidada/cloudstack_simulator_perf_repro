@@ -1,0 +1,1 @@
+gh run view --log 返回空（运行取消后日志不可用），详见 conclusion.md。
