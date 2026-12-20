@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """CloudStack Simulator API 并发压测脚本（仅依赖 Python 标准库）。
 
-用途：在 CloudStack Simulator（AIO，API 端口 8096）启动并部署好 Zone 之后，
+用途：在 CloudStack Simulator（AIO，标准 API 端口 8080；8096 为 integration API）启动并部署好 Zone 之后，
 按固定并发与持续时间对 Management Server API 施压，输出统一的 JSON 结果，
 供 scripts/compare_perf.py 做基线与候选版本对比。
 
@@ -402,7 +402,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="CloudStack Simulator API 并发压测")
     parser.add_argument(
         "--endpoint",
-        default=os.environ.get("CS_API_ENDPOINT", "http://127.0.0.1:8096/client/api"),
+        default=os.environ.get("CS_API_ENDPOINT", "http://127.0.0.1:8080/client/api"),
     )
     parser.add_argument("--username", default=os.environ.get("CS_USERNAME", "admin"))
     parser.add_argument("--password", default=os.environ.get("CS_PASSWORD", "password"))

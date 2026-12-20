@@ -70,7 +70,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CS_API_ENDPOINT: http://127.0.0.1:8096/client/api
+  # 压测走 8080 标准 API（login 在 ApiServlet 鉴权）；8096 是 integration API，仅供 Marvin 部署数据中心
+  CS_API_ENDPOINT: http://127.0.0.1:8080/client/api
   CS_USERNAME: admin
   CS_PASSWORD: password
 
@@ -164,9 +165,9 @@ jobs:
           export MAVEN_OPTS="-Xmx4096m -XX:MaxMetaspaceSize=800m -Djava.security.egd=file:/dev/urandom ${JFR_FLAGS}"
           nohup mvn -B -Dsimulator -Dorg.eclipse.jetty.annotations.maxWait=120 -pl :cloud-client-ui jetty:run > /tmp/jetty.log 2>&1 &
           echo $! > /tmp/jetty.pid
-          timeout 1200 bash -c 'until nc -z 127.0.0.1 8096; do sleep 5; done' \
+          timeout 1200 bash -c 'until nc -z 127.0.0.1 8080; do sleep 5; done' \
             || { echo "Simulator 启动超时"; tail -n 200 /tmp/jetty.log; exit 1; }
-          echo "Simulator 已监听 8096"
+          echo "Simulator 已监听 8080"
 
       - name: Deploy Simulator data center
         working-directory: src
