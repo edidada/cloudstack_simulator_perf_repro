@@ -79,11 +79,12 @@ class CloudStackClient:
             query["sessionkey"] = self.sessionkey
         encoded = urllib.parse.urlencode(query).encode("utf-8")
         headers = {"Accept": "application/json", "User-Agent": "cs-fork-perf/1.0"}
+        # CloudStack ApiServer 只从请求 URI 的查询串解析参数，POST 也不会读取表单 body；
+        # 但 login 又要求 HTTP 方法为 POST，因此 POST 时参数仍放在 URL 上，body 留空。
+        url = "%s?%s" % (self.endpoint, encoded.decode("utf-8"))
         if method == "POST":
-            headers["Content-Type"] = "application/x-www-form-urlencoded"
-            req = urllib.request.Request(self.endpoint, data=encoded, headers=headers, method="POST")
+            req = urllib.request.Request(url, data=b"", headers=headers, method="POST")
         else:
-            url = "%s?%s" % (self.endpoint, encoded.decode("utf-8"))
             req = urllib.request.Request(url, headers=headers, method="GET")
         cmd = params.get("command")
         try:
