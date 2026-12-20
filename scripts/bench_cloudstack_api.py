@@ -11,7 +11,7 @@
   - deploy_vm: 并发 deployVirtualMachine -> 等待 async job -> destroyVirtualMachine(expunge)
                端到端耗时只统计“部署请求发出 -> 部署 async job 完成”，销毁清理不计入耗时。
 
-认证：使用 integration API 的 login 命令获取 sessionkey，后续请求携带 sessionkey。
+认证：标准 API 8080 的 login 命令获取 sessionkey，并保留登录响应下发的 JSESSIONID/sessionkey Cookie；后续请求同时携带 sessionkey 查询参数与 Cookie。
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ class CloudStackClient:
         self.endpoint = endpoint.rstrip("/")
         self.timeout = timeout
         self.sessionkey: Optional[str] = None
+        self.cookies: Dict[str, str] = {}
 
     def login(self, username: str, password: str) -> Dict[str, Any]:
         data = self._request(
@@ -79,6 +80,8 @@ class CloudStackClient:
             query["sessionkey"] = self.sessionkey
         encoded = urllib.parse.urlencode(query).encode("utf-8")
         headers = {"Accept": "application/json", "User-Agent": "cs-fork-perf/1.0"}
+        if self.cookies:
+            headers["Cookie"] = "; ".join("%s=%s" % item for item in self.cookies.items())
         # CloudStack ApiServer 只从请求 URI 的查询串解析参数，POST 也不会读取表单 body；
         # 但 login 又要求 HTTP 方法为 POST，因此 POST 时参数仍放在 URL 上，body 留空。
         url = "%s?%s" % (self.endpoint, encoded.decode("utf-8"))
@@ -89,6 +92,13 @@ class CloudStackClient:
         cmd = params.get("command")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                # 会话认证默认要求 JSESSIONID 与 sessionkey 同时在 Cookie 中（CookieAndParameter），
+                # 登录响应通过 Set-Cookie 下发，后续请求必须带回。
+                for set_cookie in resp.headers.get_all("Set-Cookie") or []:
+                    pair = set_cookie.split(";", 1)[0]
+                    if "=" in pair:
+                        name, value = pair.split("=", 1)
+                        self.cookies[name.strip()] = value.strip()
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", "replace")[:500]
