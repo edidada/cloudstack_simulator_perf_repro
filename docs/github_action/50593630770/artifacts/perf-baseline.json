@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "label": "baseline",
+  "generated_at": "2026-12-20T07:20:34.769453+00:00",
+  "meta": {
+    "label": "baseline",
+    "endpoint": "http://127.0.0.1:8080/client/api",
+    "concurrency": 16,
+    "warmup_seconds": 15.0,
+    "duration_seconds": 45.0,
+    "request_timeout": 120.0,
+    "variant": "baseline",
+    "repo": "apache/cloudstack",
+    "ref": "4.20",
+    "commit": "365da094b0c2cebc2f29eeccd341d43bfe9fda85"
+  },
+  "scenarios": {
+    "list_vms": {
+      "status": "ok",
+      "workers": 16,
+      "duration_seconds": 45.0,
+      "elapsed_seconds": 45.097,
+      "total_requests": 22203,
+      "success_count": 22203,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "throughput_rps": 492.333,
+      "latency_ms": {
+        "min": 5.865,
+        "mean": 32.477,
+        "p50": 21.11,
+        "p90": 70.006,
+        "p95": 92.821,
+        "p99": 144.187,
+        "max": 354.572
+      },
+      "sample_errors": []
+    },
+    "deploy_vm": {
+      "status": "error",
+      "workers": 16,
+      "duration_seconds": 45.0,
+      "error": "ApiError: Zone af8c5a4e-b738-4450-8987-427212d2cd4d 下没有可用网络（listNetworks 为空）",
+      "total_requests": 0,
+      "success_count": 0,
+      "error_count": 0,
+      "error_rate_pct": null,
+      "throughput_rps": null,
+      "latency_ms": {
+        "min": null,
+        "mean": null,
+        "p50": null,
+        "p90": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      }
+    }
+  }
+}

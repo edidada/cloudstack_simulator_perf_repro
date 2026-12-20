@@ -344,23 +344,26 @@ def run_deploy_vm(
         latency_ms = (time.perf_counter() - t0) * 1000.0
 
         # 清理不计入测量耗时；清理失败也不影响本次压测统计
-        if vm_id:
-            try:
-                ddata = client.call(
-                    "destroyVirtualMachine", id=vm_id, expunge="true"
-                )
-                dpayload = _unwrap(ddata, "destroyVirtualMachine")
-                djobid = dpayload.get("jobid")
-                if djobid:
-                    wait_async_job(client, str(djobid), timeout=120.0)
-            except Exception:  # noqa: BLE001
-                pass
+        destroy_vm_quietly(client, vm_id)
         return latency_ms
 
     if warmup_seconds > 0:
         run_phase(one_deploy, workers, warmup_seconds, discard_results=True)
     outcome = run_phase(one_deploy, workers, duration_seconds, discard_results=False)
     return build_scenario_result("ok", outcome, workers, duration_seconds)
+
+
+def destroy_vm_quietly(client: CloudStackClient, vm_id: Optional[str]) -> None:
+    if not vm_id:
+        return
+    try:
+        ddata = client.call("destroyVirtualMachine", id=vm_id, expunge="true")
+        dpayload = _unwrap(ddata, "destroyVirtualMachine")
+        djobid = dpayload.get("jobid")
+        if djobid:
+            wait_async_job(client, str(djobid), timeout=120.0)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def discover_deploy_params(
@@ -395,10 +398,31 @@ def discover_deploy_params(
     if not templateid:
         raise ApiError("template 缺少 id")
 
-    # advdualzone 部署了两个 Zone，各有一个默认 Isolated 网络；deployVirtualMachine 不指定
-    # networkids 时会报 “More than 1 default Isolated networks are found”。这里显式选择
-    # 当前 Zone 下的 Isolated 网络（优先默认网络）。
+    # advdualzone 部署了两个 Zone；deployVirtualMachine 不指定 networkids 时若 Zone 内
+    # 尚无 Isolated 网络，会由 CloudStack 自动创建，但并发首次部署可能同时创建多个并报
+    # “More than 1 default Isolated networks are found”。这里先探测一次网络；
+    # 若为空，则串行执行一次不带 networkids 的部署触发默认网络创建，随后显式使用该网络。
     networks = client.list_items("listNetworks", "network", zoneid=zoneid)
+    if not networks:
+        preflight_name = "perf-preflight-network-init"
+        data = client.call(
+            "deployVirtualMachine",
+            zoneid=zoneid,
+            serviceofferingid=serviceofferingid,
+            templateid=templateid,
+            name=preflight_name,
+            displayname=preflight_name,
+        )
+        payload = _unwrap(data, "deployVirtualMachine")
+        preflight_vm_id = payload.get("id")
+        preflight_jobid = payload.get("jobid")
+        if preflight_jobid:
+            job_result = wait_async_job(client, str(preflight_jobid))
+            preflight_vm = job_result.get("virtualmachine")
+            if isinstance(preflight_vm, dict) and preflight_vm.get("id"):
+                preflight_vm_id = preflight_vm["id"]
+        destroy_vm_quietly(client, preflight_vm_id)
+        networks = client.list_items("listNetworks", "network", zoneid=zoneid)
     isolated = [n for n in networks if str(n.get("type", "")).lower() == "isolated"]
     defaults = [
         n
@@ -407,7 +431,7 @@ def discover_deploy_params(
     ]
     candidates = defaults or isolated or networks
     if not candidates:
-        raise ApiError("Zone %s 下没有可用网络（listNetworks 为空）" % zoneid)
+        raise ApiError("Zone %s 下没有可用网络（预部署后 listNetworks 仍为空）" % zoneid)
     networkid = candidates[0].get("id")
     if not networkid:
         raise ApiError("network 缺少 id: %r" % (candidates[0],))
