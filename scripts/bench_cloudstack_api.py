@@ -46,6 +46,7 @@ class CloudStackClient:
         data = self._request(
             {"command": "login", "username": username, "password": password},
             use_session=False,
+            method="POST",
         )
         payload = _unwrap(data, "login")
         key = payload.get("sessionkey")
@@ -69,18 +70,21 @@ class CloudStackClient:
             return []
         return items if isinstance(items, list) else [items]
 
-    def _request(self, params: Dict[str, Any], use_session: bool) -> Dict[str, Any]:
+    def _request(self, params: Dict[str, Any], use_session: bool, method: str = "GET") -> Dict[str, Any]:
         query: Dict[str, Any] = dict(params)
         query.setdefault("response", "json")
         if use_session:
             if not self.sessionkey:
                 raise ApiError("尚未登录，无法调用 API")
             query["sessionkey"] = self.sessionkey
-        url = "%s?%s" % (self.endpoint, urllib.parse.urlencode(query))
-        req = urllib.request.Request(
-            url,
-            headers={"Accept": "application/json", "User-Agent": "cs-fork-perf/1.0"},
-        )
+        encoded = urllib.parse.urlencode(query).encode("utf-8")
+        headers = {"Accept": "application/json", "User-Agent": "cs-fork-perf/1.0"}
+        if method == "POST":
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            req = urllib.request.Request(self.endpoint, data=encoded, headers=headers, method="POST")
+        else:
+            url = "%s?%s" % (self.endpoint, encoded.decode("utf-8"))
+            req = urllib.request.Request(url, headers=headers, method="GET")
         cmd = params.get("command")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -103,6 +107,11 @@ class CloudStackClient:
             raise ApiError(
                 "API %s 失败: errorcode=%s errortext=%s"
                 % (cmd, err.get("errorcode"), err.get("errortext"))
+            )
+        if isinstance(data.get("error"), dict):
+            err = data["error"]
+            raise ApiError(
+                "API %s 失败: %s" % (cmd, err.get("description") or err)
             )
         return data
 

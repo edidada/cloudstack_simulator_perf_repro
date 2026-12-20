@@ -9,12 +9,12 @@ on:
       candidate_repo:
         description: '候选仓库（fork，owner/name）'
         required: true
-        default: 'edidada/cloudstack'
+        default: 'wiseism/cloudstack'
         type: string
       candidate_ref:
         description: '候选分支/标签/commit'
         required: true
-        default: '4.20'
+        default: 'edidada/4.20'
         type: string
       baseline_repo:
         description: '基线仓库（owner/name）'
