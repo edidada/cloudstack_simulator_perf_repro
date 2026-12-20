@@ -1,0 +1,252 @@
+name: Fork Perf Verification
+
+# 在 CloudStack Simulator 上对 fork 仓库执行并发 API 压测，并与基线版本对比。
+# 设计说明见 docs/概要设计.md 与 docs/详细设计.md。
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_repo:
+        description: '候选仓库（fork，owner/name）'
+        required: true
+        default: 'edidada/cloudstack'
+        type: string
+      candidate_ref:
+        description: '候选分支/标签/commit'
+        required: true
+        default: '4.20'
+        type: string
+      baseline_repo:
+        description: '基线仓库（owner/name）'
+        required: true
+        default: 'apache/cloudstack'
+        type: string
+      baseline_ref:
+        description: '基线分支/标签/commit'
+        required: true
+        default: '4.20'
+        type: string
+      concurrency:
+        description: '并发 worker 数'
+        required: true
+        default: '16'
+        type: string
+      warmup_seconds:
+        description: '预热时长（秒，结果丢弃）'
+        required: true
+        default: '15'
+        type: string
+      duration_seconds:
+        description: '正式测量时长（秒）'
+        required: true
+        default: '45'
+        type: string
+      p95_regression_pct:
+        description: '允许的 p95 延迟退化上限（%）'
+        required: true
+        default: '20'
+        type: string
+      throughput_drop_pct:
+        description: '允许的吞吐下降上限（%）'
+        required: true
+        default: '15'
+        type: string
+      max_error_rate_pct:
+        description: '允许的最大 API 错误率（%）'
+        required: true
+        default: '1'
+        type: string
+      enable_jfr:
+        description: '是否采集 JFR 火焰图数据'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-perf-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CS_API_ENDPOINT: http://127.0.0.1:8096/client/api
+  CS_USERNAME: admin
+  CS_PASSWORD: password
+
+jobs:
+  bench:
+    name: Bench (${{ matrix.variant }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: baseline
+            repo: ${{ inputs.baseline_repo }}
+            ref: ${{ inputs.baseline_ref }}
+          - variant: candidate
+            repo: ${{ inputs.candidate_repo }}
+            ref: ${{ inputs.candidate_ref }}
+    steps:
+      - name: Checkout pipeline repo
+        uses: actions/checkout@v4
+        with:
+          path: ci
+
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.ref }}
+          path: src
+          fetch-depth: 1
+
+      - name: Record target commit
+        id: target
+        working-directory: src
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 11
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+          cache: maven
+          cache-dependency-path: src/pom.xml
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          architecture: x64
+
+      - name: Install system and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y uuid-runtime genisoimage netcat-openbsd ipmitool build-essential \
+            libgcrypt20 libgpg-error-dev libgpg-error0 libopenipmi0 libpython3-dev libssl-dev \
+            libffi-dev python3-openssl python3-dev python3-setuptools mysql-server
+          python3 -m pip install --upgrade pip
+          python3 -m pip install urllib3 lxml paramiko nose texttable netaddr mysql-connector-python
+
+      - name: Setup MySQL
+        run: |
+          sudo systemctl start mysql
+          sudo mysql -uroot -proot -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY ''; FLUSH PRIVILEGES;" \
+            || sudo mysql -uroot -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY ''; FLUSH PRIVILEGES;"
+          sudo mysql -uroot -e "SELECT VERSION();"
+          sudo mysql -uroot -e "SET GLOBAL slow_query_log = ON; SET GLOBAL long_query_time = 1; SET GLOBAL log_output = 'FILE'; SET GLOBAL slow_query_log_file = '/tmp/mysql-slow.log';"
+
+      - name: Build CloudStack with Simulator profile
+        working-directory: src
+        env:
+          MAVEN_OPTS: -Xmx4096m -XX:MaxMetaspaceSize=800m
+        run: mvn -B -P developer,systemvm -Dsimulator clean install -DskipTests=true -T"$(nproc)"
+
+      - name: Deploy CloudStack database
+        working-directory: src
+        run: |
+          mvn -q -B -Pdeveloper -pl developer -Ddeploydb
+          mvn -q -B -Pdeveloper -pl developer -Ddeploydb-simulator
+
+      - name: Install Marvin
+        run: python3 -m pip install --upgrade src/tools/marvin/dist/[mM]arvin-*.tar.gz
+
+      - name: Start CloudStack Management Server (Simulator)
+        working-directory: src
+        run: |
+          JFR_FLAGS=""
+          if [ "${{ inputs.enable_jfr }}" = "true" ]; then
+            JFR_FLAGS="-XX:StartFlightRecording=filename=/tmp/cloudstack-perf.jfr,settings=profile,dumponexit=true"
+          fi
+          export MAVEN_OPTS="-Xmx4096m -XX:MaxMetaspaceSize=800m -Djava.security.egd=file:/dev/urandom ${JFR_FLAGS}"
+          nohup mvn -B -Dsimulator -Dorg.eclipse.jetty.annotations.maxWait=120 -pl :cloud-client-ui jetty:run > /tmp/jetty.log 2>&1 &
+          echo $! > /tmp/jetty.pid
+          timeout 1200 bash -c 'until nc -z 127.0.0.1 8096; do sleep 5; done' \
+            || { echo "Simulator 启动超时"; tail -n 200 /tmp/jetty.log; exit 1; }
+          echo "Simulator 已监听 8096"
+
+      - name: Deploy Simulator data center
+        working-directory: src
+        run: python3 tools/marvin/marvin/deployDataCenter.py -i setup/dev/advdualzone.cfg
+
+      - name: Run API benchmark
+        id: bench
+        run: |
+          mkdir -p results
+          python3 ci/scripts/bench_cloudstack_api.py \
+            --label "${{ matrix.variant }}" \
+            --scenario all \
+            --concurrency "${{ inputs.concurrency }}" \
+            --warmup-seconds "${{ inputs.warmup_seconds }}" \
+            --duration-seconds "${{ inputs.duration_seconds }}" \
+            --output results/perf.json \
+            --meta "variant=${{ matrix.variant }}" \
+            --meta "repo=${{ matrix.repo }}" \
+            --meta "ref=${{ matrix.ref }}" \
+            --meta "commit=${{ steps.target.outputs.sha }}"
+
+      - name: Collect evidence
+        if: always()
+        run: |
+          mkdir -p results
+          if [ -f /tmp/jetty.pid ]; then
+            kill "$(cat /tmp/jetty.pid)" 2>/dev/null || true
+            sleep 10
+          fi
+          cp /tmp/jetty.log results/jetty.log 2>/dev/null || true
+          cp /tmp/mysql-slow.log results/mysql-slow.log 2>/dev/null || true
+          if [ -f /tmp/cloudstack-perf.jfr ]; then
+            cp /tmp/cloudstack-perf.jfr results/cloudstack-perf.jfr
+          fi
+
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-${{ matrix.variant }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: warn
+
+  compare:
+    name: Compare & Gate
+    needs: bench
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout pipeline repo
+        uses: actions/checkout@v4
+
+      - name: Download baseline artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: perf-baseline
+          path: artifacts/baseline
+
+      - name: Download candidate artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: perf-candidate
+          path: artifacts/candidate
+
+      - name: Compare results and enforce thresholds
+        run: |
+          python3 scripts/compare_perf.py \
+            --baseline artifacts/baseline/perf.json \
+            --candidate artifacts/candidate/perf.json \
+            --p95-regression-pct "${{ inputs.p95_regression_pct }}" \
+            --throughput-drop-pct "${{ inputs.throughput_drop_pct }}" \
+            --max-error-rate-pct "${{ inputs.max_error_rate_pct }}" \
+            --summary-file "$GITHUB_STEP_SUMMARY" \
+            --report artifacts/perf-comparison.json
+
+      - name: Upload comparison report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-comparison
+          path: artifacts/perf-comparison.json
+          if-no-files-found: ignore
+          retention-days: 14
