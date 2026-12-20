@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "label": "baseline",
+  "generated_at": "2026-12-20T22:53:27.491073+00:00",
+  "meta": {
+    "label": "baseline",
+    "endpoint": "http://127.0.0.1:8080/client/api",
+    "concurrency": 16,
+    "warmup_seconds": 15.0,
+    "duration_seconds": 45.0,
+    "request_timeout": 120.0,
+    "connection_mode": "keep-alive",
+    "variant": "baseline",
+    "repo": "apache/cloudstack",
+    "ref": "4.20",
+    "commit": "365da094b0c2cebc2f29eeccd341d43bfe9fda85"
+  },
+  "scenarios": {
+    "list_vms": {
+      "status": "ok",
+      "workers": 16,
+      "duration_seconds": 45.0,
+      "elapsed_seconds": 45.076,
+      "total_requests": 36670,
+      "success_count": 36670,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "throughput_rps": 813.523,
+      "latency_ms": {
+        "min": 3.002,
+        "mean": 19.657,
+        "p50": 10.822,
+        "p90": 45.702,
+        "p95": 61.361,
+        "p99": 101.329,
+        "max": 346.568
+      },
+      "sample_errors": []
+    },
+    "deploy_vm": {
+      "status": "ok",
+      "workers": 16,
+      "duration_seconds": 45.0,
+      "elapsed_seconds": 54.119,
+      "total_requests": 71,
+      "success_count": 71,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "throughput_rps": 1.312,
+      "latency_ms": {
+        "min": 1820.574,
+        "mean": 4080.135,
+        "p50": 2722.823,
+        "p90": 7398.954,
+        "p95": 12102.7,
+        "p99": 17226.383,
+        "max": 17482.157
+      },
+      "sample_errors": []
+    }
+  }
+}
