@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "label": "baseline",
+  "generated_at": "2026-12-20T06:48:40.839056+00:00",
+  "meta": {
+    "label": "baseline",
+    "endpoint": "http://127.0.0.1:8080/client/api",
+    "concurrency": 16,
+    "warmup_seconds": 15.0,
+    "duration_seconds": 45.0,
+    "request_timeout": 120.0,
+    "variant": "baseline",
+    "repo": "apache/cloudstack",
+    "ref": "4.20",
+    "commit": "365da094b0c2cebc2f29eeccd341d43bfe9fda85"
+  },
+  "scenarios": {
+    "list_vms": {
+      "status": "ok",
+      "workers": 16,
+      "duration_seconds": 45.0,
+      "elapsed_seconds": 45.08,
+      "total_requests": 200,
+      "success_count": 0,
+      "error_count": 200,
+      "error_rate_pct": 100.0,
+      "throughput_rps": 0.0,
+      "latency_ms": {
+        "min": null,
+        "mean": null,
+        "p50": null,
+        "p90": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "sample_errors": [
+        "ApiError: HTTP 431 (command=listVirtualMachines): {\"listvirtualmachinesresponse\":{\"uuidList\":[],\"errorcode\":431,\"cserrorcode\":9999,\"errortext\":\"\\\"page\\\" parameter is required when \\\"pagesize\\\" is specified\"}}",
+        "ApiError: HTTP 431 (command=listVirtualMachines): {\"listvirtualmachinesresponse\":{\"uuidList\":[],\"errorcode\":431,\"cserrorcode\":9999,\"errortext\":\"\\\"page\\\" parameter is required when \\\"pagesize\\\" is specified\"}}",
+        "ApiError: HTTP 431 (command=listVirtualMachines): {\"listvirtualmachinesresponse\":{\"uuidList\":[],\"errorcode\":431,\"cserrorcode\":9999,\"errortext\":\"\\\"page\\\" parameter is required when \\\"pagesize\\\" is specified\"}}",
+        "ApiError: HTTP 431 (command=listVirtualMachines): {\"listvirtualmachinesresponse\":{\"uuidList\":[],\"errorcode\":431,\"cserrorcode\":9999,\"errortext\":\"\\\"page\\\" parameter is required when \\\"pagesize\\\" is specified\"}}",
+        "ApiError: HTTP 431 (command=listVirtualMachines): {\"listvirtualmachinesresponse\":{\"uuidList\":[],\"errorcode\":431,\"cserrorcode\":9999,\"errortext\":\"\\\"page\\\" parameter is required when \\\"pagesize\\\" is specified\"}}"
+      ]
+    },
+    "deploy_vm": {
+      "status": "ok",
+      "workers": 16,
+      "duration_seconds": 45.0,
+      "elapsed_seconds": 45.138,
+      "total_requests": 200,
+      "success_count": 0,
+      "error_count": 200,
+      "error_rate_pct": 100.0,
+      "throughput_rps": 0.0,
+      "latency_ms": {
+        "min": null,
+        "mean": null,
+        "p50": null,
+        "p90": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "sample_errors": [
+        "ApiError: HTTP 431 (command=deployVirtualMachine): {\"deployvirtualmachineresponse\":{\"uuidList\":[],\"errorcode\":431,\"cserrorcode\":4350,\"errortext\":\"More than 1 default Isolated networks are found for Account Account [{\\\"accountName\\\":\\\"admin\\\",\\\"id\\\":2,\\\"uuid\\\":\\\"7eac1746-fc40-11f1-b1d7-7ced8dda0449\\\"}]; please specify networkIds\"}}",
+        "ApiError: HTTP 431 (command=deployVirtualMachine): {\"deployvirtualmachineresponse\":{\"uuidList\":[],\"errorcode\":431,\"cserrorcode\":4350,\"errortext\":\"More than 1 default Isolated networks are found for Account Account [{\\\"accountName\\\":\\\"admin\\\",\\\"id\\\":2,\\\"uuid\\\":\\\"7eac1746-fc40-11f1-b1d7-7ced8dda0449\\\"}]; please specify networkIds\"}}",
+        "ApiError: HTTP 431 (command=deployVirtualMachine): {\"deployvirtualmachineresponse\":{\"uuidList\":[],\"errorcode\":431,\"cserrorcode\":4350,\"errortext\":\"More than 1 default Isolated networks are found for Account Account [{\\\"accountName\\\":\\\"admin\\\",\\\"id\\\":2,\\\"uuid\\\":\\\"7eac1746-fc40-11f1-b1d7-7ced8dda0449\\\"}]; please specify networkIds\"}}",
+        "ApiError: HTTP 431 (command=deployVirtualMachine): {\"deployvirtualmachineresponse\":{\"uuidList\":[],\"errorcode\":431,\"cserrorcode\":4350,\"errortext\":\"More than 1 default Isolated networks are found for Account Account [{\\\"accountName\\\":\\\"admin\\\",\\\"id\\\":2,\\\"uuid\\\":\\\"7eac1746-fc40-11f1-b1d7-7ced8dda0449\\\"}]; please specify networkIds\"}}",
+        "ApiError: HTTP 431 (command=deployVirtualMachine): {\"deployvirtualmachineresponse\":{\"uuidList\":[],\"errorcode\":431,\"cserrorcode\":4350,\"errortext\":\"More than 1 default Isolated networks are found for Account Account [{\\\"accountName\\\":\\\"admin\\\",\\\"id\\\":2,\\\"uuid\\\":\\\"7eac1746-fc40-11f1-b1d7-7ced8dda0449\\\"}]; please specify networkIds\"}}"
+      ]
+    }
+  }
+}

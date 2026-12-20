@@ -296,7 +296,7 @@ def run_list_vms(
 ) -> Dict[str, Any]:
     def one_call() -> float:
         t0 = time.perf_counter()
-        client.list_items("listVirtualMachines", "virtualmachine", pagesize=500)
+        client.list_items("listVirtualMachines", "virtualmachine", pagesize=500, page=1)
         return (time.perf_counter() - t0) * 1000.0
 
     if warmup_seconds > 0:
@@ -312,7 +312,7 @@ def run_deploy_vm(
     duration_seconds: float,
     label: str,
 ) -> Dict[str, Any]:
-    zoneid, serviceofferingid, templateid = discover_deploy_params(client)
+    zoneid, serviceofferingid, templateid, networkid = discover_deploy_params(client)
     counter = itertools.count(1)
     counter_lock = threading.Lock()
 
@@ -329,6 +329,7 @@ def run_deploy_vm(
             zoneid=zoneid,
             serviceofferingid=serviceofferingid,
             templateid=templateid,
+            networkids=networkid,
             name=name,
             displayname=name,
         )
@@ -364,7 +365,7 @@ def run_deploy_vm(
 
 def discover_deploy_params(
     client: CloudStackClient,
-) -> Tuple[str, str, str]:
+) -> Tuple[str, str, str, str]:
     zones = client.list_items("listZones", "zone")
     if not zones:
         raise ApiError("listZones 为空：Simulator Zone 尚未部署成功")
@@ -394,7 +395,24 @@ def discover_deploy_params(
     if not templateid:
         raise ApiError("template 缺少 id")
 
-    return str(zoneid), str(serviceofferingid), str(templateid)
+    # advdualzone 部署了两个 Zone，各有一个默认 Isolated 网络；deployVirtualMachine 不指定
+    # networkids 时会报 “More than 1 default Isolated networks are found”。这里显式选择
+    # 当前 Zone 下的 Isolated 网络（优先默认网络）。
+    networks = client.list_items("listNetworks", "network", zoneid=zoneid)
+    isolated = [n for n in networks if str(n.get("type", "")).lower() == "isolated"]
+    defaults = [
+        n
+        for n in isolated
+        if str(n.get("isdefault", "")).lower() in ("true", "1")
+    ]
+    candidates = defaults or isolated or networks
+    if not candidates:
+        raise ApiError("Zone %s 下没有可用网络（listNetworks 为空）" % zoneid)
+    networkid = candidates[0].get("id")
+    if not networkid:
+        raise ApiError("network 缺少 id: %r" % (candidates[0],))
+
+    return str(zoneid), str(serviceofferingid), str(templateid), str(networkid)
 
 
 def parse_meta(items: Optional[Iterable[str]]) -> Dict[str, str]:

@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "passed": false,
+  "thresholds": {
+    "p95_regression_pct": 20.0,
+    "throughput_drop_pct": 15.0,
+    "max_error_rate_pct": 1.0
+  },
+  "targets": {
+    "baseline": {
+      "repo": "apache/cloudstack",
+      "ref": "4.20",
+      "commit": "365da094b0c2cebc2f29eeccd341d43bfe9fda85",
+      "label": "baseline"
+    },
+    "candidate": {
+      "repo": "wiseism/cloudstack",
+      "ref": "edidada/4.20",
+      "commit": "a3ec9edff78cd0d1588e0ce82a07827590b194d3",
+      "label": "candidate"
+    }
+  },
+  "scenarios": [
+    {
+      "scenario": "list_vms",
+      "passed": false,
+      "checks": [
+        {
+          "id": "status",
+          "passed": true,
+          "detail": "baseline=ok, candidate=ok"
+        },
+        {
+          "id": "p95",
+          "passed": false,
+          "detail": "缺少有效 p95 数据（baseline=None, candidate=None）"
+        },
+        {
+          "id": "throughput",
+          "passed": false,
+          "detail": "缺少有效吞吐数据（baseline=0.0, candidate=0.0）"
+        },
+        {
+          "id": "candidate_error_rate",
+          "passed": false,
+          "detail": "candidate 错误率 100.000%（阈值 <= 1.00%）"
+        },
+        {
+          "id": "baseline_error_rate",
+          "passed": false,
+          "detail": "baseline 错误率 100.000%（阈值 <= 1.00%，超出说明基线环境异常）"
+        }
+      ],
+      "metrics": {
+        "baseline": {
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "throughput_rps": 0.0,
+          "error_rate_pct": 100.0,
+          "success_count": 0
+        },
+        "candidate": {
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "throughput_rps": 0.0,
+          "error_rate_pct": 100.0,
+          "success_count": 0
+        },
+        "delta_pct": {
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "throughput": null
+        }
+      }
+    },
+    {
+      "scenario": "deploy_vm",
+      "passed": false,
+      "checks": [
+        {
+          "id": "status",
+          "passed": true,
+          "detail": "baseline=ok, candidate=ok"
+        },
+        {
+          "id": "p95",
+          "passed": false,
+          "detail": "缺少有效 p95 数据（baseline=None, candidate=None）"
+        },
+        {
+          "id": "throughput",
+          "passed": false,
+          "detail": "缺少有效吞吐数据（baseline=0.0, candidate=0.0）"
+        },
+        {
+          "id": "candidate_error_rate",
+          "passed": false,
+          "detail": "candidate 错误率 100.000%（阈值 <= 1.00%）"
+        },
+        {
+          "id": "baseline_error_rate",
+          "passed": false,
+          "detail": "baseline 错误率 100.000%（阈值 <= 1.00%，超出说明基线环境异常）"
+        }
+      ],
+      "metrics": {
+        "baseline": {
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "throughput_rps": 0.0,
+          "error_rate_pct": 100.0,
+          "success_count": 0
+        },
+        "candidate": {
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "throughput_rps": 0.0,
+          "error_rate_pct": 100.0,
+          "success_count": 0
+        },
+        "delta_pct": {
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "throughput": null
+        }
+      }
+    }
+  ]
+}
