@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "passed": false,
+  "thresholds": {
+    "p95_regression_pct": 20.0,
+    "throughput_drop_pct": 15.0,
+    "max_error_rate_pct": 1.0
+  },
+  "targets": {
+    "baseline": {
+      "repo": "apache/cloudstack",
+      "ref": "4.20",
+      "commit": "365da094b0c2cebc2f29eeccd341d43bfe9fda85",
+      "label": "baseline"
+    },
+    "candidate": {
+      "repo": "wiseism/cloudstack",
+      "ref": "edidada/4.20",
+      "commit": "56b0adb59bd73e83e5280104e8c7e5319f0c84a1",
+      "label": "candidate"
+    }
+  },
+  "scenarios": [
+    {
+      "scenario": "list_vms",
+      "passed": false,
+      "checks": [
+        {
+          "id": "status",
+          "passed": true,
+          "detail": "baseline=ok, candidate=ok"
+        },
+        {
+          "id": "p95",
+          "passed": false,
+          "detail": "p95 变化 +37.24%（阈值 <= +20.00%）"
+        },
+        {
+          "id": "throughput",
+          "passed": true,
+          "detail": "吞吐变化 +19.14%（下降 -19.14%，阈值 <= 15.00%）"
+        },
+        {
+          "id": "candidate_error_rate",
+          "passed": true,
+          "detail": "candidate 错误率 0.000%（阈值 <= 1.00%）"
+        },
+        {
+          "id": "baseline_error_rate",
+          "passed": true,
+          "detail": "baseline 错误率 0.000%（阈值 <= 1.00%，超出说明基线环境异常）"
+        }
+      ],
+      "metrics": {
+        "baseline": {
+          "p50_ms": 18.18,
+          "p95_ms": 34.664,
+          "p99_ms": 46.358,
+          "throughput_rps": 844.932,
+          "error_rate_pct": 0.0,
+          "success_count": 38085
+        },
+        "candidate": {
+          "p50_ms": 9.426,
+          "p95_ms": 47.572,
+          "p99_ms": 76.579,
+          "throughput_rps": 1006.678,
+          "error_rate_pct": 0.0,
+          "success_count": 45367
+        },
+        "delta_pct": {
+          "p50": -48.151815181518145,
+          "p95": 37.237479806138936,
+          "p99": 65.19047413607144,
+          "throughput": 19.14307896966856
+        }
+      }
+    },
+    {
+      "scenario": "deploy_vm",
+      "passed": false,
+      "checks": [
+        {
+          "id": "status",
+          "passed": true,
+          "detail": "baseline=ok, candidate=ok"
+        },
+        {
+          "id": "p95",
+          "passed": false,
+          "detail": "p95 变化 +263.29%（阈值 <= +20.00%）"
+        },
+        {
+          "id": "throughput",
+          "passed": true,
+          "detail": "吞吐变化 -9.92%（下降 9.92%，阈值 <= 15.00%）"
+        },
+        {
+          "id": "candidate_error_rate",
+          "passed": true,
+          "detail": "candidate 错误率 0.000%（阈值 <= 1.00%）"
+        },
+        {
+          "id": "baseline_error_rate",
+          "passed": true,
+          "detail": "baseline 错误率 0.000%（阈值 <= 1.00%，超出说明基线环境异常）"
+        }
+      ],
+      "metrics": {
+        "baseline": {
+          "p50_ms": 2751.529,
+          "p95_ms": 3304.713,
+          "p99_ms": 8395.212,
+          "throughput_rps": 1.451,
+          "error_rate_pct": 0.0,
+          "success_count": 79
+        },
+        "candidate": {
+          "p50_ms": 2661.244,
+          "p95_ms": 12005.696,
+          "p99_ms": 13768.035,
+          "throughput_rps": 1.307,
+          "error_rate_pct": 0.0,
+          "success_count": 71
+        },
+        "delta_pct": {
+          "p50": -3.281266524903058,
+          "p95": 263.2901253452266,
+          "p99": 63.99865780637821,
+          "throughput": -9.92419021364577
+        }
+      }
+    }
+  ]
+}

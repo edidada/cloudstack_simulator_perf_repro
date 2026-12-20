@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import datetime as _dt
+import http.client
 import itertools
 import json
 import math
@@ -26,9 +27,7 @@ import os
 import sys
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 
@@ -42,6 +41,14 @@ class CloudStackClient:
         self.timeout = timeout
         self.sessionkey: Optional[str] = None
         self.cookies: Dict[str, str] = {}
+        parsed = urllib.parse.urlsplit(self.endpoint)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError("不支持的 endpoint: %s" % endpoint)
+        self._scheme = parsed.scheme
+        self._host = parsed.hostname
+        self._port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        self._base_path = parsed.path or "/"
+        self._local = threading.local()
 
     def login(self, username: str, password: str) -> Dict[str, Any]:
         data = self._request(
@@ -71,6 +78,20 @@ class CloudStackClient:
             return []
         return items if isinstance(items, list) else [items]
 
+    def _new_connection(self) -> http.client.HTTPConnection:
+        if self._scheme == "https":
+            return http.client.HTTPSConnection(self._host, self._port, timeout=self.timeout)
+        return http.client.HTTPConnection(self._host, self._port, timeout=self.timeout)
+
+    def _close_connection(self) -> None:
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self._local.conn = None
+
     def _request(self, params: Dict[str, Any], use_session: bool, method: str = "GET") -> Dict[str, Any]:
         query: Dict[str, Any] = dict(params)
         query.setdefault("response", "json")
@@ -78,33 +99,54 @@ class CloudStackClient:
             if not self.sessionkey:
                 raise ApiError("尚未登录，无法调用 API")
             query["sessionkey"] = self.sessionkey
-        encoded = urllib.parse.urlencode(query).encode("utf-8")
+        encoded = urllib.parse.urlencode(query)
         headers = {"Accept": "application/json", "User-Agent": "cs-fork-perf/1.0"}
         if self.cookies:
             headers["Cookie"] = "; ".join("%s=%s" % item for item in self.cookies.items())
         # CloudStack ApiServer 只从请求 URI 的查询串解析参数，POST 也不会读取表单 body；
         # 但 login 又要求 HTTP 方法为 POST，因此 POST 时参数仍放在 URL 上，body 留空。
-        url = "%s?%s" % (self.endpoint, encoded.decode("utf-8"))
-        if method == "POST":
-            req = urllib.request.Request(url, data=b"", headers=headers, method="POST")
-        else:
-            req = urllib.request.Request(url, headers=headers, method="GET")
+        path = "%s?%s" % (self._base_path, encoded)
         cmd = params.get("command")
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                # 会话认证默认要求 JSESSIONID 与 sessionkey 同时在 Cookie 中（CookieAndParameter），
-                # 登录响应通过 Set-Cookie 下发，后续请求必须带回。
-                for set_cookie in resp.headers.get_all("Set-Cookie") or []:
-                    pair = set_cookie.split(";", 1)[0]
-                    if "=" in pair:
-                        name, value = pair.split("=", 1)
-                        self.cookies[name.strip()] = value.strip()
+        status = 0
+        raw = b""
+        set_cookies: List[str] = []
+        last_exc: Optional[BaseException] = None
+        for attempt in range(2):
+            conn = getattr(self._local, "conn", None)
+            if conn is None:
+                conn = self._new_connection()
+                self._local.conn = conn
+            try:
+                if method == "POST":
+                    conn.request("POST", path, body=b"", headers=headers)
+                else:
+                    conn.request("GET", path, headers=headers)
+                resp = conn.getresponse()
+                status = resp.status
+                set_cookies = resp.headers.get_all("Set-Cookie") or []
                 raw = resp.read()
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", "replace")[:500]
-            raise ApiError("HTTP %s (command=%s): %s" % (exc.code, cmd, body)) from exc
-        except Exception as exc:  # noqa: BLE001 - 网络异常统一转成 ApiError
-            raise ApiError("请求异常 (command=%s): %s" % (cmd, exc)) from exc
+                if resp.will_close:
+                    self._close_connection()
+                break
+            except (http.client.HTTPException, OSError) as exc:
+                last_exc = exc
+                # 复用的 keep-alive 连接可能已被服务端关闭，丢弃后重试一次。
+                self._close_connection()
+                if attempt == 0:
+                    continue
+                raise ApiError("请求异常 (command=%s): %s" % (cmd, exc)) from exc
+        else:
+            raise ApiError("请求异常 (command=%s): %s" % (cmd, last_exc))
+        if status >= 400:
+            body = raw.decode("utf-8", "replace")[:500]
+            raise ApiError("HTTP %s (command=%s): %s" % (status, cmd, body))
+        # 会话认证默认要求 JSESSIONID 与 sessionkey 同时在 Cookie 中（CookieAndParameter），
+        # 登录响应通过 Set-Cookie 下发，后续请求必须带回。
+        for set_cookie in set_cookies:
+            pair = set_cookie.split(";", 1)[0]
+            if "=" in pair:
+                name, value = pair.split("=", 1)
+                self.cookies[name.strip()] = value.strip()
         try:
             data = json.loads(raw.decode("utf-8", "replace"))
         except Exception as exc:  # noqa: BLE001
@@ -489,6 +531,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "warmup_seconds": args.warmup_seconds,
             "duration_seconds": args.duration_seconds,
             "request_timeout": args.request_timeout,
+            "connection_mode": "keep-alive",
         },
         "scenarios": {},
     }
