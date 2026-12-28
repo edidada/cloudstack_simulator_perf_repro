@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "label": "candidate",
+  "generated_at": "2026-12-28T20:34:36.362983+00:00",
+  "meta": {
+    "label": "candidate",
+    "endpoint": "http://127.0.0.1:8080/client/api",
+    "concurrency": 16,
+    "warmup_seconds": 15.0,
+    "duration_seconds": 45.0,
+    "request_timeout": 120.0,
+    "connection_mode": "keep-alive",
+    "variant": "candidate",
+    "repo": "wiseism/cloudstack",
+    "ref": "edidada/4.20",
+    "commit": "c562d57a2b44e72c9f2c6a8ffe7dd0e954f67c81"
+  },
+  "scenarios": {
+    "list_vms": {
+      "status": "ok",
+      "workers": 16,
+      "duration_seconds": 45.0,
+      "elapsed_seconds": 45.072,
+      "total_requests": 53346,
+      "success_count": 53346,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "throughput_rps": 1183.571,
+      "latency_ms": {
+        "min": 2.747,
+        "mean": 13.51,
+        "p50": 12.892,
+        "p90": 19.011,
+        "p95": 21.62,
+        "p99": 29.468,
+        "max": 72.715
+      },
+      "sample_errors": []
+    },
+    "deploy_vm": {
+      "status": "ok",
+      "workers": 16,
+      "duration_seconds": 45.0,
+      "elapsed_seconds": 64.245,
+      "total_requests": 74,
+      "success_count": 74,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "throughput_rps": 1.152,
+      "latency_ms": {
+        "min": 1644.892,
+        "mean": 4031.418,
+        "p50": 2866.274,
+        "p90": 7285.481,
+        "p95": 11894.375,
+        "p99": 12102.859,
+        "max": 12291.058
+      },
+      "sample_errors": []
+    }
+  }
+}
