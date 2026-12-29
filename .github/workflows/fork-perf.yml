@@ -213,6 +213,19 @@ jobs:
           fi
           cp /tmp/jetty.log results/jetty.log 2>/dev/null || true
           cp /tmp/mysql-slow.log results/mysql-slow.log 2>/dev/null || true
+          # CloudStack log4j writes management/api logs relative to the jetty working directory
+          # (or /var/log/cloudstack/management on packaged installs). Capture them for failure analysis.
+          for logname in vmops.log api.log management-server.log; do
+            logfile=$(find "$GITHUB_WORKSPACE/src" /var/log/cloudstack -maxdepth 5 -name "$logname" -type f 2>/dev/null | head -n 1)
+            if [ -n "$logfile" ]; then
+              echo "Collecting $logfile"
+              # vmops.log is DEBUG for com.cloud and can be very large; keep a bounded tail and
+              # keyword-filtered slice (deployment planning / capacity failures) for diagnosis.
+              tail -n 200000 "$logfile" | gzip -c > "results/${logname}-tail.gz" 2>/dev/null || true
+              grep -aE "No destination|Unable to find a deployment|InsufficientServerCapacity|DeploymentPlanning|FirstFitPlanner|HostAllocator|Insufficient.*[Cc]apacity|Cannot allocate pool|Unable to allocate|Unable to find.*destination" "$logfile" \
+                | tail -n 20000 | gzip -c > "results/${logname}-filtered.gz" 2>/dev/null || true
+            fi
+          done
           if [ -f /tmp/cloudstack-perf.jfr ]; then
             cp /tmp/cloudstack-perf.jfr results/cloudstack-perf.jfr
           fi

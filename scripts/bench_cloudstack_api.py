@@ -623,6 +623,40 @@ def collect_capacity_snapshot(client: CloudStackClient) -> Dict[str, Any]:
     return snapshot
 
 
+def collect_resource_snapshot(client: CloudStackClient) -> Dict[str, Any]:
+    """采集网络/主存储/宿主机关键字段，辅助定位批量创建失败原因。"""
+    snapshot: Dict[str, Any] = {}
+    pool_keys = (
+        "name", "state", "type", "pooltype", "capacity", "used", "allocated",
+        "disksizetotal", "disksizeused", "disksizeallocated", "overprovisionfactor",
+        "path", "zoneid", "clusterid", "podid",
+    )
+    host_keys = (
+        "name", "state", "resourcestate", "cpu", "speed", "memory", "clusterid",
+        "zonename", "clustertype", "type",
+    )
+    network_keys = (
+        "name", "type", "guesttype", "cidr", "gateway", "netmask", "state",
+        "vlan", "zoneid", "broadcasturi", "isdefault", "specifyipranges",
+    )
+    for api_name, item_key, keys, out_key in (
+        ("listStoragePools", "storagepool", pool_keys, "storage_pools"),
+        ("listHosts", "host", host_keys, "hosts"),
+        ("listNetworks", "network", network_keys, "networks"),
+    ):
+        try:
+            items = client.list_items(api_name, item_key)
+            compact = []
+            for it in items:
+                compact.append(
+                    {k: it.get(k) for k in keys if k in it and isinstance(it.get(k), (str, int, float, bool))}
+                )
+            snapshot[out_key] = compact
+        except Exception as exc:  # noqa: BLE001 - 诊断失败不影响压测
+            snapshot[out_key] = {"error": "%s: %s" % (type(exc).__name__, exc)}
+    return snapshot
+
+
 def summarize_capacity_snapshot(snapshot: Dict[str, Any]) -> str:
     parts = []
     for cap_name, _ in CAPACITY_SNAPSHOT_TYPES:
@@ -776,7 +810,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                         flush=True,
                     )
                     snapshot = collect_capacity_snapshot(client)
-                    report.setdefault("diagnostics", {})[name] = {"capacity": snapshot}
+                    resources = collect_resource_snapshot(client)
+                    report.setdefault("diagnostics", {})[name] = {
+                        "capacity": snapshot,
+                        "resources": resources,
+                    }
                     print(
                         "[bench] 场景 %s 容量快照: %s"
                         % (name, summarize_capacity_snapshot(snapshot)),
