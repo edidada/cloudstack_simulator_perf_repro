@@ -162,6 +162,13 @@ jobs:
           mvn -q -B -Pdeveloper -pl developer -Ddeploydb
           mvn -q -B -Pdeveloper -pl developer -Ddeploydb-simulator
 
+      - name: Raise Simulator max guests limit per host
+        # Simulator 默认 hypervisor_capabilities.max_guests_limit=50，会在每台宿主机 50 台 VM
+        # （含系统 VM）后触发 CapacityManager 的 max guest limit 检查并导致 deployVirtualMachine 返回 533。
+        # 4 台宿主机 × 1000 足以承载 cluster_create_1000（双 Zone 各 2 台宿主机）。
+        run: |
+          sudo mysql -uroot cloud -e "UPDATE hypervisor_capabilities SET max_guests_limit = 1000 WHERE hypervisor_type = 'Simulator'; SELECT hypervisor_type, hypervisor_version, max_guests_limit FROM hypervisor_capabilities WHERE hypervisor_type = 'Simulator';"
+
       - name: Install Marvin
         run: python3 -m pip install --upgrade src/tools/marvin/dist/[mM]arvin-*.tar.gz
 
