@@ -10,6 +10,11 @@
   - list_vms : 并发调用 listVirtualMachines（读路径 / DB 查询 / API 序列化）
   - deploy_vm: 并发 deployVirtualMachine -> 等待 async job -> destroyVirtualMachine(expunge)
                端到端耗时只统计“部署请求发出 -> 部署 async job 完成”，销毁清理不计入耗时。
+  - cluster_create_<N>: 批量创建集群场景。一次性提交 N 台（默认 200、1000，可用 --cluster-sizes 覆盖）
+               并发 deployVirtualMachine 请求，统计整批 VM 全部就绪（async job 完成）的总耗时、
+               批量交付速率（台/秒）、API 受理耗时（全部请求拿到 jobid 的时间）与单台端到端延迟分布；
+               该场景用于对标 AWS RunInstances 资源令牌桶（1000 台突发）与阿里云弹性供应组（≤1000 台）
+               的批量创建体验。该场景不销毁已创建 VM，下一规模会在同一批存活 VM 之上继续叠加。
 
 认证：标准 API 8080 的 login 命令获取 sessionkey，并保留登录响应下发的 JSESSIONID/sessionkey Cookie；后续请求同时携带 sessionkey 查询参数与 Cookie。
 """
@@ -395,6 +400,77 @@ def run_deploy_vm(
     return build_scenario_result("ok", outcome, workers, duration_seconds)
 
 
+def run_cluster_create(
+    client: CloudStackClient,
+    workers: int,
+    size: int,
+    label: str,
+    poll_interval: float = 0.5,
+    job_timeout: float = 300.0,
+) -> Dict[str, Any]:
+    """批量创建 size 台 VM：并发提交 deployVirtualMachine，等待整批全部就绪。"""
+    zoneid, serviceofferingid, templateid, networkid = discover_deploy_params(client)
+    prefix = "perf-%s-c%d" % (label, size)
+    lock = threading.Lock()
+    latencies_ms: List[float] = []
+    errors: List[str] = []
+    accepted_times: List[float] = []
+
+    def deploy_one(index: int) -> None:
+        name = "%s-%d" % (prefix, index)
+        t0 = time.perf_counter()
+        try:
+            data = client.call(
+                "deployVirtualMachine",
+                zoneid=zoneid,
+                serviceofferingid=serviceofferingid,
+                templateid=templateid,
+                networkids=networkid,
+                name=name,
+                displayname=name,
+            )
+            accepted_at = time.perf_counter()
+            payload = _unwrap(data, "deployVirtualMachine")
+            jobid = payload.get("jobid")
+            if jobid:
+                wait_async_job(client, str(jobid), timeout=job_timeout, interval=poll_interval)
+            total_ms = (time.perf_counter() - t0) * 1000.0
+            with lock:
+                accepted_times.append(accepted_at)
+                latencies_ms.append(total_ms)
+        except Exception as exc:  # noqa: BLE001 - 统计错误率而不是中断压测
+            with lock:
+                if len(errors) < 200:
+                    errors.append("%s: %s" % (type(exc).__name__, exc))
+
+    started = time.perf_counter()
+    max_workers = max(1, min(workers, size))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = [pool.submit(deploy_one, i) for i in range(size)]
+        for future in futures:
+            future.result()
+    finished = time.perf_counter()
+    elapsed = max(finished - started, 1e-9)
+    dispatch_seconds = (max(accepted_times) - started) if accepted_times else 0.0
+    total = len(latencies_ms) + len(errors)
+    error_rate = (len(errors) / total * 100.0) if total else None
+    result: Dict[str, Any] = {
+        "status": "ok",
+        "workers": max_workers,
+        "batch_size": size,
+        "dispatch_seconds": round(dispatch_seconds, 3),
+        "elapsed_seconds": round(elapsed, 3),
+        "total_requests": total,
+        "success_count": len(latencies_ms),
+        "error_count": len(errors),
+        "error_rate_pct": round(error_rate, 3) if error_rate is not None else None,
+        "throughput_rps": round(len(latencies_ms) / elapsed, 3),
+        "latency_ms": summarize_latency(latencies_ms),
+        "sample_errors": errors[:5],
+    }
+    return result
+
+
 def destroy_vm_quietly(client: CloudStackClient, vm_id: Optional[str]) -> None:
     if not vm_id:
         return
@@ -492,6 +568,20 @@ def parse_meta(items: Optional[Iterable[str]]) -> Dict[str, str]:
     return meta
 
 
+def parse_cluster_sizes(raw: str) -> List[int]:
+    sizes: List[int] = []
+    for part in str(raw or "").replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        value = int(part)
+        if value < 1:
+            raise ValueError("cluster size 必须 >= 1: %r" % raw)
+        if value not in sizes:
+            sizes.append(value)
+    return sizes
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="CloudStack Simulator API 并发压测")
     parser.add_argument(
@@ -501,11 +591,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--username", default=os.environ.get("CS_USERNAME", "admin"))
     parser.add_argument("--password", default=os.environ.get("CS_PASSWORD", "password"))
     parser.add_argument("--label", default="unknown", help="结果标签，例如 baseline / candidate")
-    parser.add_argument("--scenario", choices=["all", "list_vms", "deploy_vm"], default="all")
+    parser.add_argument(
+        "--scenario", choices=["all", "list_vms", "deploy_vm", "cluster_create"], default="all"
+    )
     parser.add_argument("--concurrency", type=int, default=16)
     parser.add_argument("--warmup-seconds", type=float, default=15.0)
     parser.add_argument("--duration-seconds", type=float, default=45.0)
     parser.add_argument("--request-timeout", type=float, default=120.0)
+    parser.add_argument(
+        "--cluster-sizes",
+        default="200,1000",
+        help="批量创建集群场景的 VM 台数列表（逗号分隔），生成 cluster_create_<N> 场景",
+    )
+    parser.add_argument(
+        "--cluster-concurrency", type=int, default=128, help="批量创建集群场景的最大并发提交数"
+    )
     parser.add_argument("--output", required=True, help="输出 JSON 文件路径")
     parser.add_argument(
         "--meta",
@@ -516,8 +616,16 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.concurrency < 1:
         parser.error("--concurrency 必须 >= 1")
+    if args.cluster_concurrency < 1:
+        parser.error("--cluster-concurrency 必须 >= 1")
     if args.duration_seconds <= 0:
         parser.error("--duration-seconds 必须 > 0")
+    try:
+        cluster_sizes = parse_cluster_sizes(args.cluster_sizes)
+    except ValueError as exc:
+        parser.error("--cluster-sizes 非法: %s" % exc)
+    if args.scenario == "cluster_create" and not cluster_sizes:
+        parser.error("--scenario cluster_create 需要至少一个 --cluster-sizes")
 
     client = CloudStackClient(args.endpoint, timeout=args.request_timeout)
     report: Dict[str, Any] = {
@@ -531,6 +639,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             "warmup_seconds": args.warmup_seconds,
             "duration_seconds": args.duration_seconds,
             "request_timeout": args.request_timeout,
+            "cluster_sizes": cluster_sizes,
+            "cluster_concurrency": args.cluster_concurrency,
             "connection_mode": "keep-alive",
         },
         "scenarios": {},
@@ -540,7 +650,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     exit_code = 0
     try:
         client.login(args.username, args.password)
-        scenarios = ["list_vms", "deploy_vm"] if args.scenario == "all" else [args.scenario]
+        if args.scenario == "all":
+            scenarios = ["list_vms", "deploy_vm"] + [
+                "cluster_create_%d" % size for size in cluster_sizes
+            ]
+        elif args.scenario == "cluster_create":
+            scenarios = ["cluster_create_%d" % size for size in cluster_sizes]
+        else:
+            scenarios = [args.scenario]
         for name in scenarios:
             print("[bench] 开始场景 %s ..." % name, flush=True)
             try:
@@ -548,7 +665,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     res = run_list_vms(
                         client, args.concurrency, args.warmup_seconds, args.duration_seconds
                     )
-                else:
+                elif name == "deploy_vm":
                     res = run_deploy_vm(
                         client,
                         args.concurrency,
@@ -556,25 +673,45 @@ def main(argv: Optional[List[str]] = None) -> int:
                         args.duration_seconds,
                         args.label,
                     )
+                else:
+                    size = int(name.rsplit("_", 1)[1])
+                    res = run_cluster_create(
+                        client, args.cluster_concurrency, size, args.label
+                    )
                 report["scenarios"][name] = res
                 lat = res.get("latency_ms") or {}
-                print(
-                    "[bench] 场景 %s 完成: success=%s error=%s throughput=%s rps p95=%s ms"
-                    % (
-                        name,
-                        res.get("success_count"),
-                        res.get("error_count"),
-                        res.get("throughput_rps"),
-                        lat.get("p95"),
-                    ),
-                    flush=True,
-                )
+                if name.startswith("cluster_create_"):
+                    print(
+                        "[bench] 场景 %s 完成: success=%s error=%s throughput=%s vms/s elapsed=%ss dispatch=%ss p95=%s ms"
+                        % (
+                            name,
+                            res.get("success_count"),
+                            res.get("error_count"),
+                            res.get("throughput_rps"),
+                            res.get("elapsed_seconds"),
+                            res.get("dispatch_seconds"),
+                            lat.get("p95"),
+                        ),
+                        flush=True,
+                    )
+                else:
+                    print(
+                        "[bench] 场景 %s 完成: success=%s error=%s throughput=%s rps p95=%s ms"
+                        % (
+                            name,
+                            res.get("success_count"),
+                            res.get("error_count"),
+                            res.get("throughput_rps"),
+                            lat.get("p95"),
+                        ),
+                        flush=True,
+                    )
             except Exception as exc:  # noqa: BLE001
                 exit_code = 2
                 report["scenarios"][name] = build_scenario_result(
                     "error",
                     None,
-                    args.concurrency,
+                    args.cluster_concurrency if name.startswith("cluster_create_") else args.concurrency,
                     args.duration_seconds,
                     error="%s: %s" % (type(exc).__name__, exc),
                 )

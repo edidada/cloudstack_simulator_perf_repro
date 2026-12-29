@@ -41,6 +41,16 @@ on:
         required: true
         default: '45'
         type: string
+      cluster_sizes:
+        description: '批量创建集群场景的 VM 台数列表（逗号分隔，生成 cluster_create_<N> 场景）'
+        required: true
+        default: '200,1000'
+        type: string
+      cluster_concurrency:
+        description: '批量创建集群场景的最大并发提交数'
+        required: true
+        default: '128'
+        type: string
       p95_regression_pct:
         description: '允许的 p95 延迟退化上限（%）'
         required: true
@@ -171,7 +181,9 @@ jobs:
 
       - name: Deploy Simulator data center
         working-directory: src
-        run: python3 tools/marvin/marvin/deployDataCenter.py -i setup/dev/advdualzone.cfg
+        # 使用流水线仓库维护的大容量 Simulator 配置：在 advdualzone 双 Zone 结构上把宿主机容量提升
+        # （每台 cpucore=1024、memory=1TB）并把 Zone guest CIDR 扩为 /16，以便承载批量创建数百/上千台 VM。
+        run: python3 tools/marvin/marvin/deployDataCenter.py -i "$GITHUB_WORKSPACE/ci/config/scale-dc.cfg"
 
       - name: Run API benchmark
         id: bench
@@ -183,6 +195,8 @@ jobs:
             --concurrency "${{ inputs.concurrency }}" \
             --warmup-seconds "${{ inputs.warmup_seconds }}" \
             --duration-seconds "${{ inputs.duration_seconds }}" \
+            --cluster-sizes "${{ inputs.cluster_sizes }}" \
+            --cluster-concurrency "${{ inputs.cluster_concurrency }}" \
             --output results/perf.json \
             --meta "variant=${{ matrix.variant }}" \
             --meta "repo=${{ matrix.repo }}" \
