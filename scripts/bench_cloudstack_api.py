@@ -414,9 +414,12 @@ def run_cluster_create(
     lock = threading.Lock()
     latencies_ms: List[float] = []
     errors: List[str] = []
+    # errors 仅保留前 200 条样本；错误总数必须单独计数，避免 error_count / error_rate 被截断低估
+    error_total = 0
     accepted_times: List[float] = []
 
     def deploy_one(index: int) -> None:
+        nonlocal error_total
         name = "%s-%d" % (prefix, index)
         t0 = time.perf_counter()
         try:
@@ -440,6 +443,7 @@ def run_cluster_create(
                 latencies_ms.append(total_ms)
         except Exception as exc:  # noqa: BLE001 - 统计错误率而不是中断压测
             with lock:
+                error_total += 1
                 if len(errors) < 200:
                     errors.append("%s: %s" % (type(exc).__name__, exc))
 
@@ -452,8 +456,8 @@ def run_cluster_create(
     finished = time.perf_counter()
     elapsed = max(finished - started, 1e-9)
     dispatch_seconds = (max(accepted_times) - started) if accepted_times else 0.0
-    total = len(latencies_ms) + len(errors)
-    error_rate = (len(errors) / total * 100.0) if total else None
+    total = len(latencies_ms) + error_total
+    error_rate = (error_total / total * 100.0) if total else None
     result: Dict[str, Any] = {
         "status": "ok",
         "workers": max_workers,
@@ -462,7 +466,7 @@ def run_cluster_create(
         "elapsed_seconds": round(elapsed, 3),
         "total_requests": total,
         "success_count": len(latencies_ms),
-        "error_count": len(errors),
+        "error_count": error_total,
         "error_rate_pct": round(error_rate, 3) if error_rate is not None else None,
         "throughput_rps": round(len(latencies_ms) / elapsed, 3),
         "latency_ms": summarize_latency(latencies_ms),
@@ -566,6 +570,83 @@ def parse_meta(items: Optional[Iterable[str]]) -> Dict[str, str]:
         else:
             meta[item] = ""
     return meta
+
+
+CAPACITY_SNAPSHOT_TYPES = [
+    ("memory", 0),
+    ("cpu", 1),
+    ("storage", 2),
+    ("storage_allocated", 3),
+    ("public_ip", 4),
+    ("private_ip", 5),
+]
+
+
+def _compact_capacity_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for key in (
+        "type",
+        "name",
+        "zoneid",
+        "zonename",
+        "podid",
+        "podname",
+        "clusterid",
+        "clustername",
+        "capacityused",
+        "capacitytotal",
+        "capacityallocated",
+        "percentused",
+    ):
+        if key in item and item[key] is not None:
+            out[key] = item[key]
+    return out
+
+
+def collect_capacity_snapshot(client: CloudStackClient) -> Dict[str, Any]:
+    """采集 zone 容量快照（listCapacity），用于排查批量创建触顶的具体容量维度。"""
+    snapshot: Dict[str, Any] = {}
+    try:
+        zones = client.list_items("listZones", "zone")
+        zoneid = str(zones[0].get("id")) if zones else None
+    except Exception as exc:  # noqa: BLE001 - 诊断失败不影响压测
+        return {"error": "%s: %s" % (type(exc).__name__, exc)}
+    for cap_name, cap_type in CAPACITY_SNAPSHOT_TYPES:
+        try:
+            params: Dict[str, Any] = {"type": cap_type}
+            if zoneid:
+                params["zoneid"] = zoneid
+            items = client.list_items("listCapacity", "capacity", **params)
+            snapshot[cap_name] = [_compact_capacity_item(it) for it in items]
+        except Exception as exc:  # noqa: BLE001
+            snapshot[cap_name] = {"error": "%s: %s" % (type(exc).__name__, exc)}
+    return snapshot
+
+
+def summarize_capacity_snapshot(snapshot: Dict[str, Any]) -> str:
+    parts = []
+    for cap_name, _ in CAPACITY_SNAPSHOT_TYPES:
+        items = snapshot.get(cap_name)
+        if not items:
+            parts.append("%s=empty" % cap_name)
+            continue
+        if isinstance(items, dict):
+            parts.append("%s=err(%s)" % (cap_name, str(items.get("error"))[:80]))
+            continue
+        rows = []
+        for it in items:
+            rows.append(
+                "%s/%s used=%s total=%s pct=%s"
+                % (
+                    it.get("clusterid") or it.get("podid") or it.get("zoneid") or "-",
+                    it.get("type"),
+                    it.get("capacityused"),
+                    it.get("capacitytotal"),
+                    it.get("percentused"),
+                )
+            )
+        parts.append("%s=[%s]" % (cap_name, "; ".join(rows[:6])))
+    return " | ".join(parts)
 
 
 def parse_cluster_sizes(raw: str) -> List[int]:
@@ -692,6 +773,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                             res.get("dispatch_seconds"),
                             lat.get("p95"),
                         ),
+                        flush=True,
+                    )
+                    snapshot = collect_capacity_snapshot(client)
+                    report.setdefault("diagnostics", {})[name] = {"capacity": snapshot}
+                    print(
+                        "[bench] 场景 %s 容量快照: %s"
+                        % (name, summarize_capacity_snapshot(snapshot)),
                         flush=True,
                     )
                 else:
